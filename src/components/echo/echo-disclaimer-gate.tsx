@@ -6,6 +6,8 @@ import { useReducedMotion } from "framer-motion";
 import {
   ECHO_DISCLAIMER,
   ECHO_CAROUSEL_SHORT,
+  ECHO_SCOPE_DISCLAIMER_POINTS,
+  ECHO_SCOPE_CAROUSEL_SHORT,
 } from "@/lib/safety/disclaimers";
 
 interface EchoDisclaimerGateProps {
@@ -24,7 +26,11 @@ export function EchoDisclaimerGate({
   const [isPaused, setIsPaused] = useState(false);
   const shouldReduceMotion = useReducedMotion();
 
-  const carouselItems = [ECHO_CAROUSEL_SHORT, EMERGENCY_CAROUSEL_SHORT];
+  const carouselItems = [
+    ECHO_CAROUSEL_SHORT,
+    ECHO_SCOPE_CAROUSEL_SHORT,
+    EMERGENCY_CAROUSEL_SHORT,
+  ];
 
   // 6-second rotation when collapsed into compact strip
   useEffect(() => {
@@ -58,6 +64,14 @@ export function EchoDisclaimerGate({
             <p className="text-base text-[var(--hh-ink)] leading-relaxed mt-2">
               {ECHO_DISCLAIMER}
             </p>
+            <div className="mt-4 rounded-2xl border border-[#DFEFE4] bg-white/70 p-4">
+              <p className="text-sm font-bold text-[var(--hh-ink)]">Please note</p>
+              <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm sm:text-base leading-relaxed text-[var(--hh-ink)] marker:text-[#477053]">
+                {ECHO_SCOPE_DISCLAIMER_POINTS.map((point) => (
+                  <li key={point}>{point}</li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
 

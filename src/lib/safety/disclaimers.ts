@@ -14,3 +14,12 @@ export const ECHO_CAROUSEL_SHORT =
 
 export const SUBMISSION_PRIVACY_NOTICE =
   "Please do not include phone numbers, home addresses, school details, passwords, or any information that could identify you or someone else.";
+
+export const ECHO_SCOPE_DISCLAIMER_POINTS = [
+  "This is not a conventional AI chatbot; it is designed primarily for emotional expression and support.",
+  "It does not provide responses to every type of question.",
+  "Its functionality is limited to emotive interactions rather than general-purpose assistance.",
+] as const;
+
+export const ECHO_SCOPE_CAROUSEL_SHORT =
+  "Echo isn't a general-purpose AI chatbot. It's designed for emotional expression and support only.";

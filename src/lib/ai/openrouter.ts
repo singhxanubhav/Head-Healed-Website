@@ -18,7 +18,7 @@ export const openrouter = createOpenRouter({
 });
 
 export const DEFAULT_ECHO_MODEL =
-  process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite";
+  process.env.OPENROUTER_MODEL || "google/gemini-3.5-flash-lite";
 
 export const ECHO_MODEL_SETTINGS = {
   temperature: 0.6,

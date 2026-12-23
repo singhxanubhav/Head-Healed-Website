@@ -39,6 +39,13 @@ const DEFAULT_STARTER_CHIPS = [
   "I feel left out",
 ];
 
+// v2 key: everyone sees the updated scope disclaimer once.
+// (To keep old acceptances, change this back to "hh_echo_disclaimer_accepted".)
+const DISCLAIMER_STORAGE_KEY = "hh_echo_disclaimer_accepted_v2";
+
+const CLIENT_FALLBACK_TEXT =
+  "I'm having a little trouble connecting right now, but your feelings matter. Take a slow breath, and remember that you can always explore our grounding guides or talk to a trusted adult.";
+
 export function EchoChat({
   initialEmotionSlug,
   initialEmotionTitle,
@@ -47,11 +54,11 @@ export function EchoChat({
 
   // Disclaimer acceptance gate
   const [isDisclaimerAccepted, setIsDisclaimerAccepted] = useState(false);
-  useEffect(() => {
+   useEffect(() => {
     try {
       const accepted =
-        localStorage.getItem("hh_echo_disclaimer_accepted") ||
-        sessionStorage.getItem("hh_echo_disclaimer_accepted");
+        localStorage.getItem(DISCLAIMER_STORAGE_KEY) ||
+        sessionStorage.getItem(DISCLAIMER_STORAGE_KEY);
       if (accepted === "true") {
         setIsDisclaimerAccepted(true);
       }
@@ -62,8 +69,8 @@ export function EchoChat({
 
   const handleAcknowledgeDisclaimer = () => {
     try {
-      localStorage.setItem("hh_echo_disclaimer_accepted", "true");
-      sessionStorage.setItem("hh_echo_disclaimer_accepted", "true");
+      localStorage.setItem(DISCLAIMER_STORAGE_KEY, "true");
+      sessionStorage.setItem(DISCLAIMER_STORAGE_KEY, "true");
     } catch {}
     setIsDisclaimerAccepted(true);
   };
@@ -122,8 +129,15 @@ export function EchoChat({
       const rawMessages = localStorage.getItem("hh_echo_messages_v1");
       if (rawMessages) {
         const parsed = JSON.parse(rawMessages);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          savedMessages = parsed;
+        if (Array.isArray(parsed)) {
+          savedMessages = parsed.filter(
+            (m): m is Message =>
+              !!m &&
+              typeof m.id === "string" &&
+              (m.role === "user" || m.role === "assistant") &&
+              typeof m.content === "string" &&
+              m.content.trim().length > 0
+          );
         }
       }
     } catch (e) {
@@ -162,12 +176,13 @@ export function EchoChat({
 
   // Persist chat messages to localStorage whenever they change
   useEffect(() => {
-    if (hasLoadedStorage && messages.length > 0) {
-      try {
-        localStorage.setItem("hh_echo_messages_v1", JSON.stringify(messages));
-      } catch (e) {
-        console.error("Error saving chat to localStorage:", e);
-      }
+    if (!hasLoadedStorage) return;
+    const toSave = messages.filter((m) => m.content.trim().length > 0);
+    if (toSave.length === 0) return;
+    try {
+      localStorage.setItem("hh_echo_messages_v1", JSON.stringify(toSave));
+    } catch (e) {
+      console.error("Error saving chat to localStorage:", e);
     }
   }, [messages, hasLoadedStorage]);
 
@@ -223,10 +238,15 @@ export function EchoChat({
     if (!text || isLoading || isComposerPaused || !isDisclaimerAccepted) return;
 
     setInput("");
-    const userMsgId = `user-${Date.now()}`;
-    const assistantMsgId = `echo-${Date.now()}`;
+    const stamp = Date.now();
+    const userMsgId = `user-${stamp}`;
+    const assistantMsgId = `echo-${stamp}`;
 
-    // Add user message and immediate placeholder assistant bubble
+    // Only send non-empty history
+    const history = messages
+      .filter((m) => m.content.trim().length > 0)
+      .map((m) => ({ role: m.role, content: m.content }));
+
     setMessages((prev) => [
       ...prev,
       { id: userMsgId, role: "user", content: text },
@@ -235,130 +255,78 @@ export function EchoChat({
     setIsLoading(true);
     setIsScrolledUp(false);
 
-    // Scroll chat container immediately to reveal new user message without touching page scroll
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
+
+    const updateAssistant = (patch: Partial<Message>) =>
+      setMessages((prev) =>
+        prev.map((msg) => (msg.id === assistantMsgId ? { ...msg, ...patch } : msg))
+      );
+
+    let streamed = "";
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 60_000);
 
     try {
       const response = await fetch("/api/echo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           sessionId,
-          messages: [
-            ...messages.map((m) => ({ role: m.role, content: m.content })),
-            { role: "user", content: text },
-          ],
+          messages: [...history, { role: "user", content: text }],
           emotionSlug: initialEmotionSlug,
         }),
       });
 
-      // Handle Critical Escalation (JSON response)
       const contentType = response.headers.get("content-type") || "";
+
+      // JSON = crisis escalation, fallback, or error
       if (contentType.includes("application/json")) {
-        const data = await response.json();
+        const data = await response.json().catch(() => null);
 
-        if (data.escalate && data.level === "critical") {
-          // 1. Force-open emergency modal
+        if (data?.escalate && data.level === "critical") {
           openEmergency();
+          updateAssistant({ content: data.message, isCrisis: true });
 
-          // 2. Render crisis message inside the assistant bubble
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsgId
-                ? {
-                    ...msg,
-                    content: data.message,
-                    isCrisis: true,
-                  }
-                : msg
-            )
-          );
-
-          // 3. Pause composer for 3 seconds
           setIsComposerPaused(true);
-          setTimeout(() => {
-            setIsComposerPaused(false);
-          }, 3000);
-
-          setIsLoading(false);
+          setTimeout(() => setIsComposerPaused(false), 3000);
           return;
         }
 
-        // Handle Fallback or Rate Limit
-        if (data.fallback || data.error) {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsgId
-                ? {
-                    ...msg,
-                    content: data.message,
-                  }
-                : msg
-            )
-          );
-          setIsLoading(false);
-          return;
-        }
+        updateAssistant({ content: data?.message || CLIENT_FALLBACK_TEXT });
+        return;
       }
 
-      // Check risk header for elevated support card
-      const riskHeader = response.headers.get("x-echo-risk");
-      const isElevated = riskHeader === "elevated";
-
-      // Stream text from response
-      if (!response.body) {
-        throw new Error("No response body");
+      // Anything else must be a healthy text stream
+      if (!response.ok || !response.body) {
+        throw new Error(`Echo request failed (HTTP ${response.status})`);
       }
 
+      const isElevated = response.headers.get("x-echo-risk") === "elevated";
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let assistantReply = "";
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        assistantReply += chunk;
-
-        // Parse AI SDK stream format if formatted as data stream and clean thinking traces
-        const parsedText = parseAiSdkStreamChunk(assistantReply);
-
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantMsgId
-              ? { ...msg, content: parsedText, isElevated }
-              : msg
-          )
-        );
+        streamed += decoder.decode(value, { stream: true });
+        updateAssistant({ content: cleanEchoResponseText(streamed), isElevated });
       }
+      streamed += decoder.decode();
 
-      // Final pass to clean trailing markers
-      const finalClean = cleanEchoResponseText(assistantReply);
-      if (finalClean) {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantMsgId
-              ? { ...msg, content: finalClean, isElevated }
-              : msg
-          )
-        );
-      }
-    } catch {
-      setMessages((prev) =>
-        prev.map((msg) =>
-          msg.id === assistantMsgId
-            ? {
-                ...msg,
-                content:
-                  "I'm having a little trouble connecting right now, but your feelings matter. Take a slow breath, and remember that you can always explore our grounding guides or talk to a trusted adult.",
-              }
-            : msg
-        )
-      );
+      // Never leave an empty bubble behind
+      updateAssistant({
+        content: cleanEchoResponseText(streamed) || CLIENT_FALLBACK_TEXT,
+        isElevated,
+      });
+    } catch (err) {
+      console.error("Echo chat error:", err);
+      // Keep whatever was already streamed; otherwise show the calm fallback
+      updateAssistant({ content: cleanEchoResponseText(streamed) || CLIENT_FALLBACK_TEXT });
     } finally {
+      clearTimeout(timeoutId);
       setIsLoading(false);
     }
   };
@@ -775,27 +743,27 @@ export function EchoChat({
 /**
  * Parses raw AI SDK data stream chunks or returns raw text if standard stream.
  */
-function parseAiSdkStreamChunk(raw: string): string {
-  if (!raw) return "";
+// function parseAiSdkStreamChunk(raw: string): string {
+//   if (!raw) return "";
 
-  let text = raw;
+//   let text = raw;
 
-  // If text starts with AI SDK data stream protocol (e.g., 0:"...")
-  if (/^0:"/.test(raw) || /\n0:"/.test(raw)) {
-    const lines = raw.split("\n");
-    let accumulated = "";
-    for (const line of lines) {
-      if (line.startsWith('0:"')) {
-        try {
-          const str = JSON.parse(line.slice(2));
-          accumulated += str;
-        } catch {
-          // Ignore parse errors on incomplete stream chunks
-        }
-      }
-    }
-    text = accumulated || raw;
-  }
+//   // If text starts with AI SDK data stream protocol (e.g., 0:"...")
+//   if (/^0:"/.test(raw) || /\n0:"/.test(raw)) {
+//     const lines = raw.split("\n");
+//     let accumulated = "";
+//     for (const line of lines) {
+//       if (line.startsWith('0:"')) {
+//         try {
+//           const str = JSON.parse(line.slice(2));
+//           accumulated += str;
+//         } catch {
+//           // Ignore parse errors on incomplete stream chunks
+//         }
+//       }
+//     }
+//     text = accumulated || raw;
+//   }
 
-  return cleanEchoResponseText(text);
-}
+//   return cleanEchoResponseText(text);
+// }
